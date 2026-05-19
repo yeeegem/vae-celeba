@@ -14,9 +14,9 @@ from vae import vae_loss, reparameterize
 
 
 LATENT_DIM = 128   # size of the latent code z
-BATCH_SIZE = 128   # images per gradient step
+BATCH_SIZE = 1024   # images per gradient step
 LR = 1e-4          # Adam learning rate
-N_EPOCHS = 50      # total training epochs
+N_EPOCHS = 100      # total training epochs
 SAVE_EVERY = 5     # checkpoint every N epochs
 LOG_EVERY = 200    # print loss every N steps
 CHECKPOINT_DIR = "checkpoints"
@@ -51,7 +51,8 @@ def main():
 
     dataset = CelebADataset(image_size=64, split="train")
     loader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=True,
-                        num_workers=4, pin_memory=True, drop_last=True)
+                        num_workers=4, pin_memory=True, drop_last=True,
+                        persistent_workers=True)
     print(f"dataset size: {len(dataset)}")
 
     encoder = ConvEncoder(latent_dim=LATENT_DIM).to(device)
@@ -84,7 +85,7 @@ def main():
         t0 = time.time()
 
         for x in loader:
-            x = x.to(device)
+            x = x.to(device, non_blocking=True)
 
             mu, log_var = encoder(x)
             z = reparameterize(mu, log_var)

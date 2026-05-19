@@ -4,6 +4,7 @@ import os
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.animation as animation
 import torch
 
 from data import CelebADataset
@@ -67,6 +68,49 @@ def save_interpolation(rows, path):
     print(f"saved {path}")
 
 
+def save_comparison(real, generated, path, nrow=8):
+    """Real faces (top row) vs generated faces from the prior (bottom row)."""
+    fig, axes = plt.subplots(2, nrow, figsize=(nrow * 1.5, 3.5))
+    for col in range(nrow):
+        axes[0, col].imshow(to_img(real[col]))
+        axes[0, col].axis("off")
+        axes[1, col].imshow(to_img(generated[col]))
+        axes[1, col].axis("off")
+    fig.text(0.005, 0.75, "real", va="center", rotation="vertical", fontsize=9)
+    fig.text(0.005, 0.25, "generated", va="center", rotation="vertical", fontsize=9)
+    plt.tight_layout(rect=[0.03, 0, 1, 1], pad=0.2)
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+    print(f"saved {path}")
+
+
+def save_interpolation_gif(decoder, zs, path, steps_per_pair=20, interval=60):
+    """Walk through a sequence of latent codes zs in a loop, save as GIF.
+
+    zs: (N, latent_dim) tensor. We interpolate pair-by-pair and loop back.
+    Each frame shows a single 64x64 face.
+    """
+    frames = []
+    n = zs.shape[0]
+    with torch.no_grad():
+        for i in range(n):
+            z1 = zs[i]
+            z2 = zs[(i + 1) % n]
+            strip = interpolate(decoder, z1, z2, n_steps=steps_per_pair)
+            frames.extend(strip)
+
+    fig, ax = plt.subplots(figsize=(2.5, 2.5))
+    ax.axis("off")
+    imgs = []
+    for f in frames:
+        im = ax.imshow(to_img(f), animated=True)
+        imgs.append([im])
+    ani = animation.ArtistAnimation(fig, imgs, interval=interval, blit=True)
+    ani.save(path, writer="pillow")
+    plt.close(fig)
+    print(f"saved {path}")
+
+
 def epoch_from_checkpoint(path):
     name = os.path.splitext(os.path.basename(path))[0]
     for part in name.split("_"):
@@ -98,14 +142,15 @@ def main():
     encoder.eval()
     decoder.eval()
 
-    # 1. Random samples from the prior
-    samples = sample_prior(decoder, N_SAMPLES, device, latent_dim=LATENT_DIM)
-    save_grid(samples, os.path.join(args.out_dir, f"{prefix}samples.png"))
-
-    # Grab a small batch of real faces for reconstruction and interpolation
+    # Grab real faces for comparison, reconstruction, and interpolation
     dataset = CelebADataset(image_size=64, split="train")
     indices = torch.randperm(len(dataset))[:16].tolist()
     real = torch.stack([dataset[i] for i in indices]).to(device)
+
+    # 1. Real vs generated comparison
+    samples = sample_prior(decoder, N_SAMPLES, device, latent_dim=LATENT_DIM)
+    save_comparison(real[:8], samples[:8], os.path.join(args.out_dir, f"{prefix}comparison.png"))
+    save_grid(samples, os.path.join(args.out_dir, f"{prefix}samples.png"))
 
     # 2. Reconstructions
     with torch.no_grad():
@@ -113,7 +158,7 @@ def main():
         recon = torch.sigmoid(decoder(mu))
     save_reconstruction(real[:8], recon, os.path.join(args.out_dir, f"{prefix}reconstruction.png"))
 
-    # 3. Latent-space interpolation between 4 pairs
+    # 3. Latent-space interpolation between 4 pairs (static PNG)
     with torch.no_grad():
         mu_all, _ = encoder(real)
     pairs = [(0, 1), (2, 3), (4, 5), (6, 7)]
@@ -122,6 +167,15 @@ def main():
         row = interpolate(decoder, mu_all[a], mu_all[b], n_steps=10)
         rows.append(row)
     save_interpolation(rows, os.path.join(args.out_dir, f"{prefix}interpolation.png"))
+
+    # 4. Interpolation GIF: cycle through 6 real faces in latent space
+    save_interpolation_gif(
+        decoder,
+        mu_all[:6],
+        os.path.join(args.out_dir, f"{prefix}interpolation.gif"),
+        steps_per_pair=25,
+        interval=50,
+    )
 
 
 if __name__ == "__main__":
