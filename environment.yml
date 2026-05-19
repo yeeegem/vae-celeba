@@ -1,0 +1,13 @@
+name: vae-celeba
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - matplotlib
+  - tqdm
+  - pip
+  - pip:
+      - torch
+      - torchvision
+      - datasets
+      - pillow
